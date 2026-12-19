@@ -1,7 +1,14 @@
-"""Run every scalping strategy on the sample data and write results JSON.
+"""Run scalping strategies on the sample data and write results JSON for the app.
 
 Usage:
-    python -m backtest.run_backtests [--symbol ICICIBANK] [--out frontend/public/data/results.json]
+    python -m backtest.run_backtests --list                     # show saved strategies
+    python -m backtest.run_backtests                            # run all of them
+    python -m backtest.run_backtests --strategy vwap_pullback   # run one by name
+    python -m backtest.run_backtests --strategy orb --strategy ema_vwap
+    python -m backtest.run_backtests --strategy orb --only      # app shows just these
+
+Running named strategies updates only those tabs in the results file and keeps
+the other strategies' results, unless --only is given.
 """
 from __future__ import annotations
 
@@ -15,7 +22,7 @@ import pandas as pd
 from .data import ROOT, load_hourly, load_minute, resample
 from .engine import EngineConfig, run
 from .metrics import summarize, trades_frame
-from .strategies import FILTER_MODES, PRIMARY_MODE, STRATEGIES, add_features, apply_trend_filter
+from .strategies import FILTER_MODES, PRIMARY_MODE, add_features, all_strategies, apply_trend_filter, get
 from .trend import attach_trend, hourly_trend, monthly_trend, weekly_trend
 
 TIMEFRAMES = (1, 3, 5)  # entry chart, in minutes
@@ -125,7 +132,21 @@ def main(argv=None) -> Path:
     ap = argparse.ArgumentParser()
     ap.add_argument("--symbol", default="ICICIBANK")
     ap.add_argument("--out", default=str(ROOT / "frontend" / "public" / "data" / "results.json"))
+    ap.add_argument("--strategy", "-s", action="append", metavar="KEY",
+                    help="strategy key to run (repeatable); default: all saved strategies")
+    ap.add_argument("--only", action="store_true",
+                    help="write only the strategies run now, dropping others from the results file")
+    ap.add_argument("--list", action="store_true", help="list saved strategies and exit")
     args = ap.parse_args(argv)
+
+    if args.list:
+        for st in all_strategies():
+            print(f"{st.key:20s} {st.name}")
+        return None
+    try:
+        selected = [get(k) for k in args.strategy] if args.strategy else all_strategies()
+    except KeyError as e:
+        ap.error(e.args[0])
 
     cfg = EngineConfig()
     minute = load_minute(args.symbol)
@@ -144,10 +165,10 @@ def main(argv=None) -> Path:
 
     strategies = [
         {"key": s.key, "name": s.name, "summary": s.summary, "rules": s.rules, "params": s.params, "runs": {}}
-        for s in STRATEGIES
+        for s in selected
     ]
     for tf, fdf in frames.items():
-        for s, out in zip(STRATEGIES, strategies):
+        for s, out in zip(selected, strategies):
             raw = s.fn(fdf)
             # Time stops are defined in minutes; convert to bars of this timeframe.
             attrs = {"max_bars": max(2, raw.attrs["max_bars"] // tf)}
@@ -191,6 +212,15 @@ def main(argv=None) -> Path:
         "strategies": strategies,
     }
     out = Path(args.out)
+    if args.strategy and not args.only and out.exists():
+        # Keep earlier results for strategies not run this time, if they came
+        # from the same symbol and period.
+        old = json.loads(out.read_text())
+        if old.get("symbol") == result["symbol"] and old.get("period") == result["period"]:
+            fresh = {x["key"] for x in strategies}
+            kept = [x for x in old.get("strategies", []) if x["key"] not in fresh]
+            order = {st.key: i for i, st in enumerate(all_strategies())}
+            result["strategies"] = sorted(kept + strategies, key=lambda x: order.get(x["key"], 10**6))
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, separators=(",", ":")))
     print(f"Wrote {out} ({out.stat().st_size / 1e6:.1f} MB)")
