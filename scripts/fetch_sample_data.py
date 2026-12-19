@@ -1,27 +1,77 @@
-"""Fetch a stock's price history from Yahoo Finance into sample_data/.
+"""Fetch NSE price history from Yahoo Finance into sample_data/.
 
-Saves <NAME>_1m.csv (1-minute bars, last ~30 days) and <NAME>_1h.csv
-(1-hour bars, last ~2 years). NSE is assumed when no suffix is given.
+Yahoo Finance limits intraday history:
+  - 1-minute bars:                  last ~30 days, at most 8 days per request
+  - 2/5/15/30/90-minute bars:       last ~60 days
+  - 1-hour bars:                    last ~730 days (2 years)
 
-Usage: python scripts/fetch_sample_data.py [--ticker ICICIBANK.NS] [--out sample_data]
-Requires: pip install yfinance
+Examples:
+  python scripts/fetch_sample_data.py                       # ICICIBANK 1m + 1h -> sample_data/
+  python scripts/fetch_sample_data.py --ticker HDFCBANK.NS --intervals 5m,1h --subfolder
+                                                            # -> sample_data/HDFCBANK/
+
+Files are named <SYMBOL>_<interval>.csv. The backtest app only lists stocks with
+<SYMBOL>_1m.csv and <SYMBOL>_1h.csv directly in sample_data/.
+
+Requires: pip install yfinance (or the JDevanand/yfinance--1.0 repo)
 """
 import argparse
-import sys
+import datetime as dt
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import pandas as pd
+import yfinance as yf
 
-from backtest.fetch import fetch  # noqa: E402
+# Days of history to request per interval, kept just inside Yahoo's limits.
+LOOKBACK_DAYS = {"1m": 29, "2m": 59, "5m": 59, "15m": 59, "30m": 59, "90m": 59, "1h": 729}
+# Longest span Yahoo serves in one request.
+CHUNK_DAYS = {"1m": 7}
+
+
+def fetch(ticker: yf.Ticker, interval: str) -> pd.DataFrame:
+    end = dt.datetime.now(dt.timezone.utc)
+    start = end - dt.timedelta(days=LOOKBACK_DAYS[interval])
+    step = dt.timedelta(days=CHUNK_DAYS.get(interval, LOOKBACK_DAYS[interval]))
+    frames = []
+    chunk_start = start
+    while chunk_start < end:
+        chunk_end = min(chunk_start + step, end)
+        df = ticker.history(start=chunk_start, end=chunk_end, interval=interval, auto_adjust=False)
+        if not df.empty:
+            frames.append(df)
+        chunk_start = chunk_end
+    if not frames:
+        return pd.DataFrame()
+    out = pd.concat(frames)
+    return out[~out.index.duplicated(keep="first")].sort_index()
+
+
+def save(df: pd.DataFrame, path: Path) -> None:
+    df = df.drop(columns=[c for c in ("Dividends", "Stock Splits", "Capital Gains") if c in df.columns])
+    df.index.name = "Datetime"
+    df.to_csv(path, float_format="%.2f")
+    print(f"{path}: {len(df)} rows, {df.index.min()} -> {df.index.max()}")
 
 
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--ticker", default="ICICIBANK.NS")
+    p.add_argument("--intervals", default="1m,1h", help=f"comma-separated, from {', '.join(LOOKBACK_DAYS)}")
     p.add_argument("--out", default=str(Path(__file__).resolve().parent.parent / "sample_data"))
+    p.add_argument("--subfolder", action="store_true", help="save into <out>/<SYMBOL>/")
     args = p.parse_args()
-    for line in fetch(args.ticker, Path(args.out)):
-        print(line)
+
+    name = args.ticker.split(".")[0]
+    out = Path(args.out) / name if args.subfolder else Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    t = yf.Ticker(args.ticker)
+    for interval in [i.strip() for i in args.intervals.split(",") if i.strip()]:
+        if interval not in LOOKBACK_DAYS:
+            p.error(f"unsupported interval {interval!r}")
+        df = fetch(t, interval)
+        if df.empty:
+            raise SystemExit(f"Yahoo Finance returned no {interval} data for {args.ticker}")
+        save(df, out / f"{name}_{interval}.csv")
 
 
 if __name__ == "__main__":
