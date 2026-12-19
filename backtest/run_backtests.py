@@ -19,14 +19,21 @@ from pathlib import Path
 
 import pandas as pd
 
-from .data import ROOT, load_hourly, load_minute, resample
+from .data import ROOT, load_hourly, load_intraday, resample
 from .engine import EngineConfig, run
 from .metrics import summarize, trades_frame
 from .strategies import FILTER_MODES, PRIMARY_MODE, add_features, all_strategies, apply_trend_filter, get
 from .trend import attach_trend, hourly_trend, monthly_trend, weekly_trend
 
-TIMEFRAMES = (1, 3, 5)  # entry chart, in minutes
-PRIMARY_TIMEFRAME = 1
+# Entry charts to test, in minutes. Each run uses the ones that are whole
+# multiples of the stock's finest bar size (1-minute data: 1/3/5, 5-minute: 5/15).
+CANDIDATE_TIMEFRAMES = (1, 3, 5, 15)
+MAX_TIMEFRAMES = 3
+
+
+def timeframes_for(bar_minutes: int) -> list[int]:
+    tfs = [t for t in CANDIDATE_TIMEFRAMES if t >= bar_minutes and t % bar_minutes == 0]
+    return tfs[:MAX_TIMEFRAMES]
 
 
 def _ts(t) -> int:
@@ -132,14 +139,16 @@ def run_backtest(symbol: str, selected=None, log=print) -> dict:
     """Backtest ``selected`` strategies (default: all) on ``symbol``; return the results dict."""
     selected = selected or all_strategies()
     cfg = EngineConfig()
-    minute = load_minute(symbol)
+    minute = load_intraday(symbol)
+    bar_minutes = minute.attrs["bar_minutes"]
+    timeframes = timeframes_for(bar_minutes)
     hourly = load_hourly(symbol)
 
     frames = {}
-    for tf in TIMEFRAMES:
-        bars = minute if tf == 1 else resample(minute, f"{tf}min")
+    for tf in timeframes:
+        bars = minute if tf == bar_minutes else resample(minute, f"{tf}min")
         frames[tf] = add_features(attach_trend(bars, hourly))
-    df = frames[1]
+    df = frames[bar_minutes]
     days = sorted(set(df.index.date))
     start_ts = _ts(df.index[0])
 
@@ -176,8 +185,9 @@ def run_backtest(symbol: str, selected=None, log=print) -> dict:
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "symbol": symbol,
         "exchange": "NSE",
-        "timeframes": [str(t) for t in TIMEFRAMES],
-        "primary_timeframe": str(PRIMARY_TIMEFRAME),
+        "bar_minutes": bar_minutes,
+        "timeframes": [str(t) for t in timeframes],
+        "primary_timeframe": str(bar_minutes),
         "period": {"start": str(days[0]), "end": str(days[-1]), "trading_days": len(days), "bars": len(df)},
         "config": cfg.to_dict(),
         "filter_modes": FILTER_MODES,

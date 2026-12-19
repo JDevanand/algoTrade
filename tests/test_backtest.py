@@ -94,3 +94,18 @@ def test_server_session_lifecycle(tmp_path, monkeypatch):
         server.create_session("NOPE", ["orb"])
     with pytest.raises(KeyError):
         server.create_session("ICICIBANK", ["nope"])
+
+
+def test_stock_in_subfolder_with_5min_bars():
+    from backtest.data import available_symbols, load_intraday
+    from backtest.run_backtests import run_backtest, timeframes_for
+
+    stocks = {s["symbol"]: s for s in available_symbols()}
+    assert stocks["HDFCBANK"]["bar_minutes"] == 5 and stocks["ICICIBANK"]["bar_minutes"] == 1
+    assert timeframes_for(1) == [1, 3, 5] and timeframes_for(5) == [5, 15]
+    df = load_intraday("HDFCBANK")
+    assert (df["available_at"] - df.index).iloc[0].total_seconds() == 300
+    from backtest.strategies import get
+
+    res = run_backtest("HDFCBANK", [get("orb")], log=lambda *_: None)
+    assert res["bar_minutes"] == 5 and res["timeframes"] == ["5", "15"]

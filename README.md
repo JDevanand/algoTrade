@@ -7,7 +7,7 @@ trend confirmation, and a web app to explore the results.
 
 | Path | What it is |
 |---|---|
-| `sample_data/` | ICICI Bank 1-minute (last ~20 trading days) and 1-hour (2 years) bars from Yahoo Finance |
+| `sample_data/` | ICICI Bank 1-minute (~20 trading days) and HDFC Bank 5-minute (~41 trading days) bars, plus 2 years of 1-hour bars for each |
 | `backtest/` | Backtest engine, indicators and multi-timeframe trend filter |
 | `backtest/strategies/` | One file per saved strategy, plus `_template.py` for new ones |
 | `backtest/server.py` | Local server the app uses to list stocks/strategies and run backtests as sessions |
@@ -23,7 +23,7 @@ trend confirmation, and a web app to explore the results.
 4. **Opening range breakout (15 min)**: first break of the 09:15-09:30 range, entries until 11:30.
 5. **Bollinger squeeze breakout**: volatility expansion out of a tight band with a volume spike.
 
-Each strategy is run on 1, 3 and 5-minute entry charts and under four trend filters:
+Each strategy is run on 1, 3 and 5-minute entry charts (5 and 15-minute for stocks with 5-minute data) and under four trend filters:
 none, hourly, hourly + weekly (default), hourly + weekly + monthly. A long is only
 taken when the chosen timeframes are UP; a short only when they are DOWN.
 
@@ -83,7 +83,8 @@ backtest server and opens http://localhost:8000. Keep the window open while you 
 
 In the app's left pane:
 
-- **Stocks**: every stock with data in `sample_data/`. Type an NSE ticker (e.g. `HDFCBANK`)
+- **Stocks**: every stock with data in `sample_data/` (or `sample_data/<SYMBOL>/`). Backtests use the
+  finest bars available: 1-minute data is tested on 1/3/5-minute charts, 5-minute data on 5/15-minute charts. Type an NSE ticker (e.g. `HDFCBANK`)
   and press **Add** to download its 1-minute and 1-hour data from Yahoo Finance.
 - **Strategies**: every strategy in `backtest/strategies/`. A new strategy file shows up
   after **Reload strategy list**, no restart needed.

@@ -55,6 +55,7 @@ def fetch(ticker: str, out: Path = SAMPLE_DIR) -> list[str]:
     import yfinance as yf
 
     yahoo, name = normalize_ticker(ticker)
+    out = out / name  # each stock gets its own folder: sample_data/<SYMBOL>/
     out.mkdir(parents=True, exist_ok=True)
     t = yf.Ticker(yahoo)
     m, h = _fetch_1m(t), _fetch_1h(t)

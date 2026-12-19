@@ -24,5 +24,6 @@ python scripts/fetch_sample_data.py
 python scripts/fetch_sample_data.py --ticker HDFCBANK.NS --intervals 5m,1h --subfolder
 ```
 
-The backtest app lists only stocks with `<SYMBOL>_1m.csv` and `<SYMBOL>_1h.csv` directly in
-this folder, so `HDFCBANK/` does not show up there yet.
+The backtest app lists every stock that has a `<SYMBOL>_1h.csv` file and an intraday file
+(`_1m`, `_2m`, `_5m` or `_15m`), either directly in this folder or in `<SYMBOL>/`. It backtests
+on the finest intraday file it finds: 1-minute for ICICI Bank, 5-minute for HDFC Bank.
