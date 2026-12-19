@@ -122,6 +122,9 @@ function useBackend() {
   return { online, stocks, strategies, loadErrors, sessions, run, addStock, refreshStrategies };
 }
 
+// Older results files predate bar_minutes and were always 1-minute data.
+const barMinutes = (data) => data.bar_minutes ?? 1;
+
 /** "2026-12-19T14:11:54+05:30" -> "19 Dec 2026, 14:11:54 IST" (shown in IST whatever the PC's zone). */
 function fmtIst(iso) {
   if (!iso) return "";
@@ -205,7 +208,7 @@ function Sidebar({ api, selected, onSelect, onStarted }) {
               <span>
                 <strong>{s.symbol}</strong>
                 <span className="small muted block">
-                  {s.start} to {s.end}
+                  {s.bar_minutes}-min bars · {s.start} to {s.end}
                 </span>
               </span>
             </label>
@@ -325,7 +328,7 @@ function ResultsView({ data, meta }) {
           </h1>
           <div className="muted small">
             {data.period.start} to {data.period.end} · {data.period.trading_days} trading days ·{" "}
-            {data.period.bars.toLocaleString()} one-minute bars · capital {inr(data.config.capital)} · risk{" "}
+            {data.period.bars.toLocaleString()} {barMinutes(data)}-minute bars · capital {inr(data.config.capital)} · risk{" "}
             {(data.config.risk_per_trade * 100).toFixed(1)}% per trade · NSE intraday charges + slippage included
           </div>
         </div>
@@ -407,7 +410,7 @@ function Overview({ data, tf, mode, onOpen }) {
   return (
     <>
       <div className="note">
-        <strong>Read this first.</strong> {data.period.trading_days} trading days of 1-minute data is a small sample, so
+        <strong>Read this first.</strong> {data.period.trading_days} trading days of {barMinutes(data)}-minute data is a small sample, so
         treat these numbers as a sanity check of the rules, not proof of an edge. Over the same window, buy-and-hold
         returned <strong>{pct(data.benchmark.buy_hold_return_pct)}</strong>.{" "}
         {anyProfitable
