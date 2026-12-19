@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DailyPnlChart, EquityChart, HourlyTrendChart, HtfChart, PriceChart } from "./components/charts.jsx";
 
-const SERIES_VARS = ["--series-1", "--series-2", "--series-3", "--series-4", "--series-5"];
+const SLOTS = ["--series-1", "--series-2", "--series-3", "--series-4", "--series-5", "--series-6", "--series-7", "--series-8"];
+// Fixed palette order; past eight strategies the rest share a neutral gray rather than repeating hues.
+const seriesVar = (i) => SLOTS[i] ?? "--muted-line";
 const FILTER_SHORT = { none: "None", H: "H", HW: "H + W", HWM: "H + W + M" };
 
 const inr = (v) => (v < 0 ? "−" : "") + "₹" + Math.abs(Math.round(v)).toLocaleString("en-IN");
@@ -9,36 +11,303 @@ const pct = (v, d = 2) => `${v > 0 ? "+" : ""}${v.toFixed(d)}%`;
 const num = (v, d = 2) => (v === null || v === undefined ? "–" : v.toFixed(d));
 
 export default function App() {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
-  const [tab, setTab] = useState("overview");
-  const [tf, setTf] = useState(null);
-  const [mode, setMode] = useState(null);
+  const api = useBackend();
+  const [view, setView] = useState({ kind: "loading" });
+  const [sessionId, setSessionId] = useState(null);
+
+  // Pick what to show: the chosen session, else the newest finished one, else the bundled sample.
+  useEffect(() => {
+    if (api.online === null) return;
+    const done = api.sessions.filter((s) => s.status === "done");
+    const sid = sessionId ?? (api.online && done[0] ? done[0].session_id : null);
+    if (!sid) {
+      if (view.kind === "sample") return;
+      fetchJson("/data/results.json")
+        .then((d) => setView({ kind: "sample", data: d }))
+        .catch((e) => setView({ kind: "error", error: String(e) }));
+      return;
+    }
+    const meta = api.sessions.find((s) => s.session_id === sid);
+    if (view.kind === "session" && view.sid === sid) return;
+    if (meta && meta.status !== "done") {
+      setView({ kind: "pending", sid, meta });
+      return;
+    }
+    if (meta) {
+      fetchJson(`/api/sessions/${sid}/results`)
+        .then((d) => setView({ kind: "session", sid, meta, data: d }))
+        .catch((e) => setView({ kind: "error", error: String(e) }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api.online, api.sessions, sessionId]);
+
+  return (
+    <div className="layout">
+      <Sidebar api={api} selected={view.sid ?? null} onSelect={setSessionId} onStarted={setSessionId} />
+      <main className="app">
+        {view.kind === "loading" && <div className="muted">Loading…</div>}
+        {view.kind === "error" && (
+          <div className="note">
+            Could not load results ({view.error}). Start the backend with <code>start.bat</code>, or run{" "}
+            <code>python -m backtest.run_backtests</code> from the repo root.
+          </div>
+        )}
+        {view.kind === "pending" && <Pending meta={api.sessions.find((s) => s.session_id === view.sid) ?? view.meta} />}
+        {(view.kind === "session" || view.kind === "sample") && (
+          <ResultsView key={view.sid ?? "sample"} data={view.data} meta={view.meta} />
+        )}
+      </main>
+    </div>
+  );
+}
+
+async function fetchJson(url, opts) {
+  const r = await fetch(url, opts);
+  let body = null;
+  try {
+    body = await r.json();
+  } catch {
+    /* non-JSON */
+  }
+  if (!r.ok) throw new Error(body?.error || `HTTP ${r.status}`);
+  return body;
+}
+
+/** Talks to the local Python server; polls sessions while any are running. */
+function useBackend() {
+  const [online, setOnline] = useState(null);
+  const [stocks, setStocks] = useState([]);
+  const [strategies, setStrategies] = useState([]);
+  const [loadErrors, setLoadErrors] = useState({});
+  const [sessions, setSessions] = useState([]);
+
+  const refreshStrategies = () =>
+    fetchJson("/api/strategies").then((d) => {
+      setStrategies(d.strategies);
+      setLoadErrors(d.load_errors || {});
+    });
+  const refreshSessions = () => fetchJson("/api/sessions").then(setSessions);
 
   useEffect(() => {
-    fetch("/data/results.json")
-      .then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        return r.json();
-      })
-      .then((d) => {
-        setData(d);
-        setTf(d.primary_timeframe);
-        setMode(d.primary_mode);
-      })
-      .catch((e) => setError(String(e)));
+    Promise.all([fetchJson("/api/stocks").then(setStocks), refreshStrategies(), refreshSessions()])
+      .then(() => setOnline(true))
+      .catch(() => setOnline(false));
   }, []);
 
-  if (error)
+  const busy = sessions.some((s) => s.status === "queued" || s.status === "running");
+  useEffect(() => {
+    if (!busy) return;
+    const t = setInterval(() => refreshSessions().catch(() => {}), 1500);
+    return () => clearInterval(t);
+  }, [busy]);
+
+  const run = async (symbol, keys) => {
+    const meta = await fetchJson("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ symbol, strategies: keys }),
+    });
+    setSessions((ss) => [meta, ...ss]);
+    return meta;
+  };
+  const addStock = async (ticker) => {
+    const d = await fetchJson("/api/stocks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ticker }),
+    });
+    setStocks(d.stocks);
+    return d;
+  };
+  return { online, stocks, strategies, loadErrors, sessions, run, addStock, refreshStrategies };
+}
+
+/** "2026-12-19T14:11:54+05:30" -> "19 Dec 2026, 14:11:54 IST" (shown in IST whatever the PC's zone). */
+function fmtIst(iso) {
+  if (!iso) return "";
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2}:\d{2})/);
+  if (!m) return iso;
+  const mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+m[2] - 1];
+  return `${+m[3]} ${mon} ${m[1]}, ${m[4]} IST`;
+}
+
+function Sidebar({ api, selected, onSelect, onStarted }) {
+  const [symbol, setSymbol] = useState(null);
+  const [picked, setPicked] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const [ticker, setTicker] = useState("");
+  const [fetching, setFetching] = useState(false);
+
+  useEffect(() => {
+    if (!symbol && api.stocks.length) setSymbol(api.stocks[0].symbol);
+  }, [api.stocks, symbol]);
+  useEffect(() => {
+    if (picked === null && api.strategies.length) setPicked(new Set(api.strategies.map((s) => s.key)));
+  }, [api.strategies, picked]);
+
+  if (api.online === null) return <aside className="sidebar muted">Connecting…</aside>;
+  if (!api.online)
     return (
-      <div className="app">
-        <div className="note">
-          Could not load <code>data/results.json</code> ({error}). Run{" "}
-          <code>python -m backtest.run_backtests</code> from the repo root first.
-        </div>
-      </div>
+      <aside className="sidebar">
+        <h3>Run a backtest</h3>
+        <p className="small muted">
+          The backtest server isn't running, so this shows the bundled sample results. To run backtests from here,
+          start the app with <code>start.bat</code> (Windows) or <code>python -m backtest.server</code>.
+        </p>
+      </aside>
     );
-  if (!data) return <div className="app muted">Loading backtest results…</div>;
+
+  const sel = picked ?? new Set();
+  const toggle = (k) => {
+    const n = new Set(sel);
+    n.has(k) ? n.delete(k) : n.add(k);
+    setPicked(n);
+  };
+  const start = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const keys = api.strategies.map((s) => s.key).filter((k) => sel.has(k));
+      const meta = await api.run(symbol, keys);
+      onStarted(meta.session_id);
+    } catch (e) {
+      setMsg({ error: true, text: e.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const add = async (e) => {
+    e.preventDefault();
+    if (!ticker.trim()) return;
+    setFetching(true);
+    setMsg({ text: `Downloading ${ticker.trim().toUpperCase()} from Yahoo Finance…` });
+    try {
+      const d = await api.addStock(ticker);
+      setMsg({ text: d.log.join("\n") });
+      setSymbol(ticker.trim().toUpperCase().split(".")[0]);
+      setTicker("");
+    } catch (err) {
+      setMsg({ error: true, text: err.message });
+    } finally {
+      setFetching(false);
+    }
+  };
+
+  return (
+    <aside className="sidebar">
+      <section>
+        <h3>Stocks</h3>
+        <div className="picklist" role="radiogroup" aria-label="Stock">
+          {api.stocks.map((s) => (
+            <label key={s.symbol} className={`pick ${symbol === s.symbol ? "on" : ""}`}>
+              <input type="radio" name="stock" checked={symbol === s.symbol} onChange={() => setSymbol(s.symbol)} />
+              <span>
+                <strong>{s.symbol}</strong>
+                <span className="small muted block">
+                  {s.start} to {s.end}
+                </span>
+              </span>
+            </label>
+          ))}
+          {api.stocks.length === 0 && <p className="small muted">No stock data yet. Add one below.</p>}
+        </div>
+        <form className="addstock" onSubmit={add}>
+          <input
+            value={ticker}
+            onChange={(e) => setTicker(e.target.value)}
+            placeholder="Add NSE stock, e.g. HDFCBANK"
+            aria-label="Add a stock by ticker"
+            disabled={fetching}
+          />
+          <button type="submit" disabled={fetching || !ticker.trim()}>
+            {fetching ? "…" : "Add"}
+          </button>
+        </form>
+      </section>
+
+      <section>
+        <div className="row-between">
+          <h3>Strategies</h3>
+          <button className="linkbtn" onClick={() => setPicked(sel.size === api.strategies.length ? new Set() : new Set(api.strategies.map((s) => s.key)))}>
+            {sel.size === api.strategies.length ? "Clear" : "Select all"}
+          </button>
+        </div>
+        <div className="picklist">
+          {api.strategies.map((s) => (
+            <label key={s.key} className={`pick ${sel.has(s.key) ? "on" : ""}`} title={s.summary}>
+              <input type="checkbox" checked={sel.has(s.key)} onChange={() => toggle(s.key)} />
+              <span>
+                {s.name}
+                <span className="small muted block mono">{s.key}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        {Object.entries(api.loadErrors).map(([f, err]) => (
+          <p key={f} className="small error">
+            {f} failed to load: {err}
+          </p>
+        ))}
+        <button className="linkbtn small" onClick={() => api.refreshStrategies()}>
+          Reload strategy list
+        </button>
+      </section>
+
+      <button className="runbtn" disabled={busy || !symbol || sel.size === 0} onClick={start}>
+        {busy ? "Starting…" : `Run backtest on ${symbol ?? "…"}`}
+      </button>
+      {msg && <p className={`small ${msg.error ? "error" : "muted"} pre`}>{msg.text}</p>}
+
+      <section>
+        <h3>Sessions</h3>
+        <div className="sessions">
+          {api.sessions.length === 0 && <p className="small muted">No runs yet.</p>}
+          {api.sessions.map((s) => (
+            <button
+              key={s.session_id}
+              className={`session ${selected === s.session_id ? "on" : ""}`}
+              onClick={() => onSelect(s.session_id)}
+            >
+              <span className="row-between">
+                <span className="mono small">{s.session_id}</span>
+                <span className={`status ${s.status}`}>{s.status}</span>
+              </span>
+              <span className="small muted block">{fmtIst(s.created_at)}</span>
+              <span className="small block">
+                {s.symbol} · {s.strategies.length} {s.strategies.length === 1 ? "strategy" : "strategies"}
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+    </aside>
+  );
+}
+
+function Pending({ meta }) {
+  if (!meta) return null;
+  return (
+    <div className="card">
+      <h2>
+        Session <span className="mono">{meta.session_id}</span>
+      </h2>
+      <p className="muted">
+        {fmtIst(meta.created_at)} · {meta.symbol} · {meta.strategy_names.join(", ")}
+      </p>
+      {meta.status === "failed" ? (
+        <p className="error">This run failed: {meta.error}</p>
+      ) : (
+        <p>{meta.status === "queued" ? "Waiting to start…" : "Running the backtest… this takes a few seconds per strategy."}</p>
+      )}
+    </div>
+  );
+}
+
+function ResultsView({ data, meta }) {
+  const [tab, setTab] = useState("overview");
+  const [tf, setTf] = useState(data.primary_timeframe);
+  const [mode, setMode] = useState(data.primary_mode);
 
   const tabs = [
     { key: "overview", label: "Overview" },
@@ -48,7 +317,7 @@ export default function App() {
   const strategy = data.strategies.find((s) => s.key === tab);
 
   return (
-    <div className="app">
+    <>
       <header className="header">
         <div>
           <h1>
@@ -60,7 +329,18 @@ export default function App() {
             {(data.config.risk_per_trade * 100).toFixed(1)}% per trade · NSE intraday charges + slippage included
           </div>
         </div>
-        <div className="muted small">Generated {new Date(data.generated_at).toLocaleString()}</div>
+        <div className="small session-tag">
+          {meta ? (
+            <>
+              <div>
+                Session <span className="mono">{meta.session_id}</span>
+              </div>
+              <div className="muted">{fmtIst(meta.created_at)}</div>
+            </>
+          ) : (
+            <div className="muted">Bundled sample results</div>
+          )}
+        </div>
       </header>
 
       <nav className="tabs" role="tablist">
@@ -81,11 +361,7 @@ export default function App() {
         <div className="controls">
           <div className="control">
             <span className="muted small">Entry chart</span>
-            <Seg
-              options={data.timeframes.map((t) => [t, `${t} min`])}
-              value={tf}
-              onChange={setTf}
-            />
+            <Seg options={data.timeframes.map((t) => [t, `${t} min`])} value={tf} onChange={setTf} />
           </div>
           <div className="control">
             <span className="muted small">Trend filter</span>
@@ -102,7 +378,7 @@ export default function App() {
       {tab === "overview" && <Overview data={data} tf={tf} mode={mode} onOpen={setTab} />}
       {tab === "trend" && <Trend data={data} />}
       {strategy && <StrategyTab data={data} s={strategy} tf={tf} mode={mode} setMode={setMode} />}
-    </div>
+    </>
   );
 }
 
@@ -122,7 +398,7 @@ function Overview({ data, tf, mode, onOpen }) {
   const rows = data.strategies.map((s, i) => ({ s, i, run: s.runs[tf][mode], m: s.runs[tf][mode].metrics }));
   const best = [...rows].sort((a, b) => b.m.net_pnl - a.m.net_pnl)[0];
   const series = useMemo(
-    () => rows.map((r) => ({ name: r.s.name, colorVar: SERIES_VARS[r.i], data: r.run.equity })),
+    () => rows.map((r) => ({ name: r.s.name, colorVar: seriesVar(r.i), data: r.run.equity })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data, tf, mode]
   );
@@ -162,7 +438,7 @@ function Overview({ data, tf, mode, onOpen }) {
               {rows.map(({ s, i, m }) => (
                 <tr key={s.key} className={`clickable ${s.key === best.s.key ? "verdict-best" : ""}`} onClick={() => onOpen(s.key)}>
                   <td>
-                    <i className="swatch" style={{ background: `var(${SERIES_VARS[i]})` }} />
+                    <i className="swatch" style={{ background: `var(${seriesVar(i)})` }} />
                     {s.name}
                   </td>
                   <td>{m.trades}</td>
@@ -274,8 +550,8 @@ function Trend({ data }) {
   return (
     <>
       <div className="note">
-        The trend filter only allows longs when the chosen timeframes are UP and shorts when they are DOWN. During this
-        window the weekly and monthly trends were UP every day, so the H + W and H + W + M filters only ever allow long trades.
+        The trend filter only allows longs when the chosen timeframes are UP and shorts when they are DOWN.{" "}
+        {trendNote(t.days)}
       </div>
       <div className="card">
         <h2>Hourly trend (intraday filter)</h2>
@@ -332,6 +608,15 @@ function Trend({ data }) {
   );
 }
 
+function trendNote(days) {
+  const all = (k, v) => days.every((d) => d[k] === v);
+  if (all("weekly", "UP") && all("monthly", "UP"))
+    return "During this window the weekly and monthly trends were UP every day, so the H + W and H + W + M filters only allow long trades.";
+  if (all("weekly", "DOWN") && all("monthly", "DOWN"))
+    return "During this window the weekly and monthly trends were DOWN every day, so the H + W and H + W + M filters only allow short trades.";
+  return "The weekly and monthly trends changed during this window; see the daily table below.";
+}
+
 const State = ({ v }) => <span className={`badge ${v.toLowerCase()}`}>{v}</span>;
 
 function StrategyTab({ data, s, tf, mode, setMode }) {
@@ -346,7 +631,7 @@ function StrategyTab({ data, s, tf, mode, setMode }) {
   }, [focus]);
   const candles = data.candles[tf];
   const equity = useMemo(
-    () => [{ name: s.name, colorVar: SERIES_VARS[idx], data: run.equity }],
+    () => [{ name: s.name, colorVar: seriesVar(idx), data: run.equity }],
     [s, idx, run]
   );
   const raw = s.runs[tf].raw_setups;

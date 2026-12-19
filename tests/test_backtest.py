@@ -75,3 +75,22 @@ def test_run_one_strategy_keeps_others(tmp_path):
     assert keys == ["ema_vwap", "vwap_pullback", "rsi_pullback", "orb", "bb_squeeze"]
     main(["--out", str(out), "--strategy", "orb", "--only"])
     assert [s["key"] for s in json.loads(out.read_text())["strategies"]] == ["orb"]
+
+
+def test_server_session_lifecycle(tmp_path, monkeypatch):
+    import re
+
+    from backtest import server
+
+    monkeypatch.setattr(server, "RUNS_DIR", tmp_path)
+    meta = server.create_session("ICICIBANK", ["orb"])
+    assert re.fullmatch(r"BT-\d{8}-\d{6}-[0-9a-f]{4}", meta["session_id"])
+    assert meta["created_at"].endswith("+05:30") and meta["status"] == "queued"
+    done = server.run_session(meta["session_id"])
+    assert done["status"] == "done" and done["summary"][0]["key"] == "orb"
+    assert (tmp_path / meta["session_id"] / "results.json").exists()
+    assert server.list_sessions()[0]["session_id"] == meta["session_id"]
+    with pytest.raises(ValueError):
+        server.create_session("NOPE", ["orb"])
+    with pytest.raises(KeyError):
+        server.create_session("ICICIBANK", ["nope"])
