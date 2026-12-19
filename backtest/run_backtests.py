@@ -128,29 +128,12 @@ def _trend_context(minute: pd.DataFrame, hourly: pd.DataFrame) -> dict:
     }
 
 
-def main(argv=None) -> Path:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--symbol", default="ICICIBANK")
-    ap.add_argument("--out", default=str(ROOT / "frontend" / "public" / "data" / "results.json"))
-    ap.add_argument("--strategy", "-s", action="append", metavar="KEY",
-                    help="strategy key to run (repeatable); default: all saved strategies")
-    ap.add_argument("--only", action="store_true",
-                    help="write only the strategies run now, dropping others from the results file")
-    ap.add_argument("--list", action="store_true", help="list saved strategies and exit")
-    args = ap.parse_args(argv)
-
-    if args.list:
-        for st in all_strategies():
-            print(f"{st.key:20s} {st.name}")
-        return None
-    try:
-        selected = [get(k) for k in args.strategy] if args.strategy else all_strategies()
-    except KeyError as e:
-        ap.error(e.args[0])
-
+def run_backtest(symbol: str, selected=None, log=print) -> dict:
+    """Backtest ``selected`` strategies (default: all) on ``symbol``; return the results dict."""
+    selected = selected or all_strategies()
     cfg = EngineConfig()
-    minute = load_minute(args.symbol)
-    hourly = load_hourly(args.symbol)
+    minute = load_minute(symbol)
+    hourly = load_hourly(symbol)
 
     frames = {}
     for tf in TIMEFRAMES:
@@ -186,12 +169,12 @@ def main(argv=None) -> Path:
                 }
             out["runs"][str(tf)] = runs
             m = runs[PRIMARY_MODE]["metrics"]
-            print(f"{tf}m {s.name:33s} trades={m['trades']:4d} net={m['net_pnl']:>10,.0f} "
+            log(f"{tf}m {s.name:33s} trades={m['trades']:4d} net={m['net_pnl']:>10,.0f} "
                   f"win%={m['win_rate']:5.1f} PF={m['profit_factor']}")
 
     result = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "symbol": args.symbol,
+        "symbol": symbol,
         "exchange": "NSE",
         "timeframes": [str(t) for t in TIMEFRAMES],
         "primary_timeframe": str(PRIMARY_TIMEFRAME),
@@ -211,6 +194,31 @@ def main(argv=None) -> Path:
         },
         "strategies": strategies,
     }
+    return result
+
+
+def main(argv=None) -> Path:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--symbol", default="ICICIBANK")
+    ap.add_argument("--out", default=str(ROOT / "frontend" / "public" / "data" / "results.json"))
+    ap.add_argument("--strategy", "-s", action="append", metavar="KEY",
+                    help="strategy key to run (repeatable); default: all saved strategies")
+    ap.add_argument("--only", action="store_true",
+                    help="write only the strategies run now, dropping others from the results file")
+    ap.add_argument("--list", action="store_true", help="list saved strategies and exit")
+    args = ap.parse_args(argv)
+
+    if args.list:
+        for st in all_strategies():
+            print(f"{st.key:20s} {st.name}")
+        return None
+    try:
+        selected = [get(k) for k in args.strategy] if args.strategy else all_strategies()
+    except KeyError as e:
+        ap.error(e.args[0])
+
+    result = run_backtest(args.symbol, selected)
+    strategies = result["strategies"]
     out = Path(args.out)
     if args.strategy and not args.only and out.exists():
         # Keep earlier results for strategies not run this time, if they came

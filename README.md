@@ -10,7 +10,9 @@ trend confirmation, and a web app to explore the results.
 | `sample_data/` | ICICI Bank 1-minute (last ~20 trading days) and 1-hour (2 years) bars from Yahoo Finance |
 | `backtest/` | Backtest engine, indicators and multi-timeframe trend filter |
 | `backtest/strategies/` | One file per saved strategy, plus `_template.py` for new ones |
-| `frontend/` | React + Vite app: Overview, Trend, and one tab per strategy |
+| `backtest/server.py` | Local server the app uses to list stocks/strategies and run backtests as sessions |
+| `frontend/` | React + Vite app: left pane to run backtests, Overview, Trend, and one tab per strategy |
+| `start.bat` / `start.sh` | One-click start: install, build, run the server, open the app |
 | `tests/` | Unit tests for fills, stop handling, charges and look-ahead safety |
 
 ## Strategies
@@ -73,18 +75,37 @@ Running named strategies refreshes only their tabs and keeps the others' results
 
 ## Run it
 
+### The app (recommended)
+
+Windows: double-click **`start.bat`** in the repo folder (macOS/Linux: `./start.sh`).
+It installs the Python and Node packages if needed, builds the app, starts the local
+backtest server and opens http://localhost:8000. Keep the window open while you use it.
+
+In the app's left pane:
+
+- **Stocks**: every stock with data in `sample_data/`. Type an NSE ticker (e.g. `HDFCBANK`)
+  and press **Add** to download its 1-minute and 1-hour data from Yahoo Finance.
+- **Strategies**: every strategy in `backtest/strategies/`. A new strategy file shows up
+  after **Reload strategy list**, no restart needed.
+- **Run backtest**: starts a run and gives it a session id such as
+  `BT-20261219-141629-41ac` (IST date and time plus a random suffix).
+- **Sessions**: every past run with its session id, date and time (IST) and status.
+  Click one to see its results. Runs are saved in `runs/<session id>/` on your PC.
+
+Requirements: Python 3.10+ and Node.js 18+ on PATH.
+
+### Command line
+
 ```bash
 pip install -r requirements.txt
 python -m backtest.run_backtests        # writes frontend/public/data/results.json
 python -m pytest -q tests
-
-cd frontend
-npm install
-npm run dev                             # open http://localhost:5173
+python -m backtest.server               # API + built app on http://localhost:8000
 ```
 
-`frontend/public/data/results.json` is committed, so the app works without re-running
-the backtest. Re-run it after changing a strategy or refreshing the sample data.
+For frontend development run `python -m backtest.server` and, in another terminal,
+`cd frontend && npm run dev` (http://localhost:5173, API calls are proxied to the server).
+Without the server, the app shows the bundled `results.json` sample.
 
 ## Caveat
 

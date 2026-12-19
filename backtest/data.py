@@ -58,3 +58,23 @@ def resample(df: pd.DataFrame, rule: str) -> pd.DataFrame:
     }
     out = df.resample(rule).agg(agg).dropna(subset=["close"])
     return out
+
+
+def available_symbols() -> list[dict]:
+    """Stocks that have both 1-minute and 1-hour files in sample_data/."""
+    out = []
+    for m in sorted(SAMPLE_DIR.glob("*_1m.csv")):
+        name = m.name[: -len("_1m.csv")]
+        h = SAMPLE_DIR / f"{name}_1h.csv"
+        if not h.exists():
+            continue
+        with open(m, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        rows = [ln for ln in lines[1:] if ln.strip()]
+        out.append({
+            "symbol": name,
+            "bars_1m": len(rows),
+            "start": rows[0][:10] if rows else None,
+            "end": rows[-1][:10] if rows else None,
+        })
+    return out
