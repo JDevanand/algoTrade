@@ -1,7 +1,7 @@
 # Sample data
 
 NSE price bars from Yahoo Finance, fetched with yfinance 1.0
-(`scripts/fetch_sample_data.py`). Times are IST (UTC+05:30).
+(`scripts/fetch_sample_data.py`). NSE stock times are IST (UTC+05:30).
 
 | File | Bars | Range |
 |---|---|---|
@@ -9,6 +9,13 @@ NSE price bars from Yahoo Finance, fetched with yfinance 1.0
 | `ICICIBANK_1h.csv` | 1-hour | 2024-12-20 to 2026-12-18 (2 years, 3,416 bars) |
 | `HDFCBANK/HDFCBANK_5m.csv` | 5-minute | 2026-10-21 to 2026-12-18 (41 trading days, 2,975 bars) |
 | `HDFCBANK/HDFCBANK_1h.csv` | 1-hour | 2024-12-20 to 2026-12-18 (2 years, 3,414 bars) |
+| `EURUSD/EURUSD_5m.csv` | 5-minute | 2026-10-21 to 2026-12-18 (12,064 bars) |
+| `EURUSD/EURUSD_1h.csv` | 1-hour | 2024-12-20 to 2026-12-18 (2 years, 12,281 bars) |
+| `AUDUSD/AUDUSD_5m.csv` | 5-minute | 2026-10-21 to 2026-12-18 (12,097 bars) |
+| `AUDUSD/AUDUSD_1h.csv` | 1-hour | 2024-12-20 to 2026-12-18 (2 years, 12,350 bars) |
+
+Forex pairs (Yahoo `EURUSD=X`, `AUDUSD=X`) trade 24 hours a day, Monday to Friday. Their files are in
+**UTC**, prices have 5 decimals, and `Volume` is always 0 because Yahoo has no forex volume.
 
 Columns: `Datetime, Open, High, Low, Close, Adj Close, Volume`.
 
@@ -22,6 +29,8 @@ Refresh with:
 pip install yfinance pandas
 python scripts/fetch_sample_data.py
 python scripts/fetch_sample_data.py --ticker HDFCBANK.NS --intervals 5m,1h --subfolder
+python scripts/fetch_sample_data.py --ticker EURUSD=X --intervals 5m,1h --subfolder
+python scripts/fetch_sample_data.py --ticker AUDUSD=X --intervals 5m,1h --subfolder
 ```
 
 The backtest app lists every stock that has a `<SYMBOL>_1h.csv` file and an intraday file
