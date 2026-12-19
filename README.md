@@ -8,7 +8,8 @@ trend confirmation, and a web app to explore the results.
 | Path | What it is |
 |---|---|
 | `sample_data/` | ICICI Bank 1-minute (last ~20 trading days) and 1-hour (2 years) bars from Yahoo Finance |
-| `backtest/` | Backtest engine, indicators, multi-timeframe trend filter and 5 scalping strategies |
+| `backtest/` | Backtest engine, indicators and multi-timeframe trend filter |
+| `backtest/strategies/` | One file per saved strategy, plus `_template.py` for new ones |
 | `frontend/` | React + Vite app: Overview, Trend, and one tab per strategy |
 | `tests/` | Unit tests for fills, stop handling, charges and look-ahead safety |
 
@@ -41,6 +42,34 @@ week or month has closed, so the filter never looks ahead.
 - Risk 0.5% of equity per trade on the stop distance, capped at 5x intraday leverage. Capital ₹10,00,000.
 - NSE intraday charges: brokerage 0.03% capped at ₹20/order, STT 0.025% on sells,
   exchange 0.00297%, SEBI fee, stamp duty 0.003% on buys, 18% GST.
+
+## Add your own strategy
+
+1. Copy the template to a new file named after your strategy:
+   ```bash
+   cp backtest/strategies/_template.py backtest/strategies/my_strategy.py
+   ```
+2. In the new file, set a unique `key` (lowercase, e.g. `"my_strategy"`), a `name` for the
+   app tab, and write the entry, stop and target rules. The template lists every column
+   you can use. Any file in `backtest/strategies/` not starting with `_` is loaded automatically.
+3. Run it by name and look at it in the app:
+   ```bash
+   python -m backtest.run_backtests --strategy my_strategy
+   cd frontend && npm run dev
+   ```
+4. Commit the new file so it's saved in the repo for next time.
+
+Running strategies later:
+
+```bash
+python -m backtest.run_backtests --list                        # every saved strategy
+python -m backtest.run_backtests --strategy my_strategy        # just this one
+python -m backtest.run_backtests -s orb -s my_strategy         # several
+python -m backtest.run_backtests --strategy my_strategy --only # app shows only this one
+python -m backtest.run_backtests                               # all of them
+```
+
+Running named strategies refreshes only their tabs and keeps the others' results.
 
 ## Run it
 

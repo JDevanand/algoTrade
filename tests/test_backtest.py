@@ -52,3 +52,26 @@ def test_costs_reasonable():
     # Rs 10 lakh round trip: about Rs 350 with brokerage capped at Rs 20/order.
     c = round_trip_costs(cfg, 1_000_000, 1_000_000)
     assert 300 < c < 400
+
+
+def test_strategies_registered_by_name():
+    from backtest.strategies import REGISTRY, get
+
+    assert {"ema_vwap", "vwap_pullback", "rsi_pullback", "orb", "bb_squeeze"} <= set(REGISTRY)
+    assert "my_strategy" not in REGISTRY  # the template file is not loaded
+    with pytest.raises(KeyError):
+        get("does_not_exist")
+
+
+def test_run_one_strategy_keeps_others(tmp_path):
+    import json
+
+    from backtest.run_backtests import main
+
+    out = tmp_path / "results.json"
+    main(["--out", str(out)])
+    main(["--out", str(out), "--strategy", "orb"])
+    keys = [s["key"] for s in json.loads(out.read_text())["strategies"]]
+    assert keys == ["ema_vwap", "vwap_pullback", "rsi_pullback", "orb", "bb_squeeze"]
+    main(["--out", str(out), "--strategy", "orb", "--only"])
+    assert [s["key"] for s in json.loads(out.read_text())["strategies"]] == ["orb"]
