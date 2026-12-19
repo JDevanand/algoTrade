@@ -9,6 +9,8 @@ Examples:
   python scripts/fetch_sample_data.py                       # ICICIBANK 1m + 1h -> sample_data/
   python scripts/fetch_sample_data.py --ticker HDFCBANK.NS --intervals 5m,1h --subfolder
                                                             # -> sample_data/HDFCBANK/
+  python scripts/fetch_sample_data.py --ticker EURUSD=X --intervals 5m,1h --subfolder
+                                                            # forex -> sample_data/EURUSD/
 
 Files are named <SYMBOL>_<interval>.csv. The backtest app only lists stocks with
 <SYMBOL>_1m.csv and <SYMBOL>_1h.csv directly in sample_data/.
@@ -46,10 +48,10 @@ def fetch(ticker: yf.Ticker, interval: str) -> pd.DataFrame:
     return out[~out.index.duplicated(keep="first")].sort_index()
 
 
-def save(df: pd.DataFrame, path: Path) -> None:
+def save(df: pd.DataFrame, path: Path, decimals: int) -> None:
     df = df.drop(columns=[c for c in ("Dividends", "Stock Splits", "Capital Gains") if c in df.columns])
     df.index.name = "Datetime"
-    df.to_csv(path, float_format="%.2f")
+    df.to_csv(path, float_format=f"%.{decimals}f")
     print(f"{path}: {len(df)} rows, {df.index.min()} -> {df.index.max()}")
 
 
@@ -61,9 +63,13 @@ def main() -> None:
     p.add_argument("--subfolder", action="store_true", help="save into <out>/<SYMBOL>/")
     args = p.parse_args()
 
-    name = args.ticker.split(".")[0]
+    # "ICICIBANK.NS" -> ICICIBANK, "EURUSD=X" -> EURUSD
+    name = args.ticker.split(".")[0].split("=")[0]
     out = Path(args.out) / name if args.subfolder else Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    # Forex (Yahoo "=X" tickers) needs 5 decimals and is saved in UTC; stocks keep exchange time.
+    forex = args.ticker.upper().endswith("=X")
+    decimals = 5 if forex else 2
     t = yf.Ticker(args.ticker)
     for interval in [i.strip() for i in args.intervals.split(",") if i.strip()]:
         if interval not in LOOKBACK_DAYS:
@@ -71,7 +77,9 @@ def main() -> None:
         df = fetch(t, interval)
         if df.empty:
             raise SystemExit(f"Yahoo Finance returned no {interval} data for {args.ticker}")
-        save(df, out / f"{name}_{interval}.csv")
+        if forex:
+            df = df.tz_convert("UTC")
+        save(df, out / f"{name}_{interval}.csv", decimals)
 
 
 if __name__ == "__main__":
